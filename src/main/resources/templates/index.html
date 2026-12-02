@@ -12,16 +12,32 @@
   <p class="sub">GitHub 레포 링크를 붙여넣으면 AI 면접관이 코드를 읽고 기술 면접을 진행해요.</p>
 
   <div class="error" th:if="${error}" th:text="${error}"></div>
+  <div class="notice" th:if="${notice}" th:text="${notice}"></div>
 
-  <div class="card">
+  <!-- 1단계: 이메일로 인증 코드 받기 -->
+  <div class="card step">
+    <h2 class="step-title">1. 이메일 인증</h2>
+    <form class="start" method="post" th:action="@{/code}" data-loading>
+      <input type="email" name="email" required maxlength="254" placeholder="이메일 주소"
+             autocomplete="email" th:value="${email}" th:autofocus="${codeSent == null}">
+      <button type="submit" th:text="${codeSent} ? '코드 다시 받기' : '인증 코드 받기'">인증 코드 받기</button>
+    </form>
+    <p class="hint">
+      <span class="loading">인증 코드를 메일로 보내는 중이에요…</span>
+      <span class="idle">메일로 6자리 인증 코드를 보내 드려요. 코드는 10분 동안 한 번만 쓸 수 있어요.</span>
+    </p>
+  </div>
+
+  <!-- 2단계: 인증 코드 + 레포 링크로 면접 시작 (코드를 보낸 뒤에만 보인다) -->
+  <div class="card step" th:if="${codeSent}">
+    <h2 class="step-title">2. 면접 시작</h2>
     <form class="start" method="post" th:action="@{/interview}" data-loading>
-      <input type="url" name="repoUrl" required placeholder="https://github.com/아이디/레포이름"
-             th:value="${repoUrl}" autofocus>
+      <input type="hidden" name="email" th:value="${email}">
       <span class="code-field">
-        <input type="password" name="accessCode" id="accessCode" required placeholder="접속 코드"
-               autocomplete="off" maxlength="100">
-        <!-- 눈 아이콘: 누르면 접속 코드가 보이고, 다시 누르면 가려진다 -->
-        <button type="button" class="toggle-code" data-target="accessCode" aria-label="접속 코드 보기">
+        <input type="password" name="code" id="code" required placeholder="인증 코드 6자리"
+               inputmode="numeric" maxlength="6" autocomplete="one-time-code" autofocus>
+        <!-- 눈 아이콘: 누르면 인증 코드가 보이고, 다시 누르면 가려진다 -->
+        <button type="button" class="toggle-code" data-target="code" aria-label="인증 코드 보기">
           <svg class="eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none"
                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
@@ -35,6 +51,8 @@
           </svg>
         </button>
       </span>
+      <input type="url" name="repoUrl" required placeholder="https://github.com/아이디/레포이름"
+             th:value="${repoUrl}">
       <button type="submit">면접 시작</button>
     </form>
     <p class="hint">

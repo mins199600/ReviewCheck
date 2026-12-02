@@ -15,6 +15,7 @@ import com.anthropic.models.messages.OutputConfig;
 import com.anthropic.models.messages.StopReason;
 import com.moredr.reviewcheck.github.GithubRepoFetcher;
 import com.moredr.reviewcheck.github.RepoSnapshot;
+import com.moredr.reviewcheck.invite.InviteCodeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -65,12 +66,14 @@ public class InterviewService {
     private final String clientError;
     private final Map<String, InterviewSession> sessions = new ConcurrentHashMap<>();
     private final UsageGuard usageGuard;
+    private final InviteCodeService inviteCodeService;
     private final int maxAnswerChars;
     private final int maxActiveSessions;
     private final Duration sessionTtl;
 
     public InterviewService(GithubRepoFetcher fetcher,
                             UsageGuard usageGuard,
+                            InviteCodeService inviteCodeService,
                             @Value("${interview.model:claude-opus-5-5}") String model,
                             @Value("${interview.question-count:5}") int questionCount,
                             @Value("${interview.max-answer-chars:3000}") int maxAnswerChars,
@@ -78,6 +81,7 @@ public class InterviewService {
                             @Value("${interview.session-ttl-minutes:120}") long sessionTtlMinutes) {
         this.fetcher = fetcher;
         this.usageGuard = usageGuard;
+        this.inviteCodeService = inviteCodeService;
         this.model = model;
         this.questionCount = questionCount;
         this.maxAnswerChars = maxAnswerChars;
@@ -98,14 +102,18 @@ public class InterviewService {
         return Optional.ofNullable(sessions.get(id));
     }
 
-    public InterviewSession start(String repoUrl, String clientIp, String accessCode) {
+    public InterviewSession start(String repoUrl, String clientIp, String email, String code) {
         requireClient();
         removeExpiredSessions();
         if (sessions.size() >= maxActiveSessions) {
             throw new InterviewException("지금 진행 중인 면접이 많아요. 잠시 후 다시 시도해 주세요.");
         }
-        // 비용이 드는 작업(GitHub 읽기, Claude 호출) 전에 접속 코드와 사용 횟수부터 확인한다
-        usageGuard.checkAndCountStart(clientIp, accessCode);
+        // 비용이 드는 작업(GitHub 읽기, Claude 호출) 전에 인증 코드와 사용 횟수부터 확인한다.
+        // 1) 코드 확인 → 2) 하루 한도 확인 → 3) 코드 사용 처리(삭제) 순서라서,
+        //    코드가 틀리면 한도가 줄지 않고, 한도에 걸리면 코드가 사라지지 않는다.
+        inviteCodeService.verify(email, code);
+        usageGuard.checkAndCountStart(clientIp);
+        inviteCodeService.consume(email);
         RepoSnapshot repo = fetcher.fetch(repoUrl);
 
         InterviewSession session = new InterviewSession(UUID.randomUUID().toString(), repo.fullName(),

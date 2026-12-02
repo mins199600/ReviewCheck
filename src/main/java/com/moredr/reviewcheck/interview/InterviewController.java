@@ -1,6 +1,8 @@
 package com.moredr.reviewcheck.interview;
 
 import com.moredr.reviewcheck.github.RepoFetchException;
+import com.moredr.reviewcheck.invite.InviteCodeService;
+import com.moredr.reviewcheck.invite.InviteException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -14,9 +16,11 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class InterviewController {
 
     private final InterviewService interviewService;
+    private final InviteCodeService inviteCodeService;
 
-    public InterviewController(InterviewService interviewService) {
+    public InterviewController(InterviewService interviewService, InviteCodeService inviteCodeService) {
         this.interviewService = interviewService;
+        this.inviteCodeService = inviteCodeService;
     }
 
     @GetMapping("/")
@@ -24,15 +28,34 @@ public class InterviewController {
         return "index";
     }
 
+    /** 1단계: 이메일을 받아 인증 코드를 메일로 보낸다. */
+    @PostMapping("/code")
+    public String sendCode(@RequestParam("email") String email,
+                           HttpServletRequest request, Model model) {
+        model.addAttribute("email", email);
+        try {
+            inviteCodeService.sendCode(email, request.getRemoteAddr());
+            model.addAttribute("codeSent", true);
+            model.addAttribute("notice", "인증 코드를 메일로 보냈어요. 메일함(스팸함 포함)을 확인해 주세요.");
+        } catch (InviteException e) {
+            model.addAttribute("error", e.getMessage());
+        }
+        return "index";
+    }
+
+    /** 2단계: 이메일 + 인증 코드 + 레포 링크로 면접을 시작한다. */
     @PostMapping("/interview")
-    public String start(@RequestParam("repoUrl") String repoUrl,
-                        @RequestParam(value = "accessCode", required = false) String accessCode,
+    public String start(@RequestParam("email") String email,
+                        @RequestParam("code") String code,
+                        @RequestParam("repoUrl") String repoUrl,
                         HttpServletRequest request, Model model) {
         try {
-            InterviewSession session = interviewService.start(repoUrl, request.getRemoteAddr(), accessCode);
+            InterviewSession session = interviewService.start(repoUrl, request.getRemoteAddr(), email, code);
             return "redirect:/interview/" + session.getId();
-        } catch (RepoFetchException | InterviewException e) {
+        } catch (RepoFetchException | InterviewException | InviteException e) {
             model.addAttribute("error", e.getMessage());
+            model.addAttribute("email", email);
+            model.addAttribute("codeSent", true);
             model.addAttribute("repoUrl", repoUrl);
             return "index";
         }

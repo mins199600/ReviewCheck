@@ -41,7 +41,7 @@ h1 { font-size: 1.6rem; margin: 0 0 4px; }
   padding: 20px;
 }
 form.start { display: flex; gap: 8px; flex-wrap: wrap; }
-input[type=url], input[type=password], input[type=text], textarea {
+input[type=url], input[type=password], input[type=text], input[type=email], textarea {
   flex: 1 1 320px;
   width: 100%;
   padding: 12px 14px;
@@ -70,6 +70,15 @@ button:disabled { opacity: .6; cursor: wait; }
   border-radius: 8px;
   margin-bottom: 16px;
 }
+.notice {
+  background: var(--me);
+  color: var(--text);
+  padding: 12px 14px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.step + .step { margin-top: 16px; }
+.step-title { font-size: 1rem; margin: 0 0 12px; }
 .hint { color: var(--muted); font-size: .9rem; margin-top: 12px; }
 .meta { display: flex; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
 .meta a { color: var(--accent); }
