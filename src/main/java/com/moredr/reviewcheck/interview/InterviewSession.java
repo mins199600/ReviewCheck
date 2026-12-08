@@ -1,6 +1,8 @@
 package com.moredr.reviewcheck.interview;
 
 import com.anthropic.models.messages.MessageParam;
+import lombok.AccessLevel;
+import lombok.Getter;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -8,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 
 /** 면접 한 건. 지금은 메모리에만 저장된다. */
+@Getter
 public class InterviewSession {
 
     public enum Speaker { INTERVIEWER, CANDIDATE }
@@ -23,7 +26,8 @@ public class InterviewSession {
     private final int questionCount;
     private final LocalDateTime createdAt = LocalDateTime.now();
 
-    /** Claude API에 그대로 다시 보내는 대화 기록 (thinking 블록 포함) */
+    /** Claude API에 그대로 다시 보내는 대화 기록 (thinking 블록 포함). 밖에서 못 쓰게 getter를 만들지 않는다 */
+    @Getter(AccessLevel.NONE)
     private final List<MessageParam> apiMessages = new ArrayList<>();
     /** 화면에 보여줄 대화 기록 */
     private final List<Turn> transcript = new ArrayList<>();
@@ -41,15 +45,9 @@ public class InterviewSession {
         this.questionCount = questionCount;
     }
 
-    public String getId() { return id; }
-    public String getRepoName() { return repoName; }
-    public String getRepoUrl() { return repoUrl; }
-    public int getFilesRead() { return filesRead; }
-    public int getReadableFiles() { return readableFiles; }
-    public int getQuestionCount() { return questionCount; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
-    public int getAnsweredCount() { return answeredCount; }
-    public boolean isFinished() { return finished; }
+    // 나머지 getter는 @Getter가 만들어 준다. 아래는 직접 만든 것만 남긴다.
+
+    /** 화면 쪽에서 대화 기록을 고치지 못하게 읽기 전용으로 감싸서 준다 */
     public List<Turn> getTranscript() { return Collections.unmodifiableList(transcript); }
 
     /** 지금 보고 있는 질문 번호 (1부터) */
