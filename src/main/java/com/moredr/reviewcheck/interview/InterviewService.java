@@ -114,7 +114,10 @@ public class InterviewService {
         inviteCodeService.verify(email, code);
         usageGuard.checkAndCountStart(clientIp);
         inviteCodeService.consume(email);
+        long start = System.nanoTime();     //면접 버튼 클릭 후 시작시간
         RepoSnapshot repo = fetcher.fetch(repoUrl);
+        double totalTime = (System.nanoTime() - start) / 1_000_000_000.0;      //면접버튼 클릭 후 시간계산
+        log.info("GitHub 가져오기: {}초", String.format("%.2f", totalTime));
 
         InterviewSession session = new InterviewSession(UUID.randomUUID().toString(), repo.fullName(),
                 "https://github.com/" + repo.fullName(), repo.files().size(), repo.readableFiles(), questionCount);
