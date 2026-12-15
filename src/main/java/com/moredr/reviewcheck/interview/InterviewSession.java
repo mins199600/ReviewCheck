@@ -48,10 +48,14 @@ public class InterviewSession {
     // 나머지 getter는 @Getter가 만들어 준다. 아래는 직접 만든 것만 남긴다.
 
     /** 화면 쪽에서 대화 기록을 고치지 못하게 읽기 전용으로 감싸서 준다 */
-    public List<Turn> getTranscript() { return Collections.unmodifiableList(transcript); }
+    public List<Turn> getTranscript() {
+        return Collections.unmodifiableList(transcript);
+    }
 
     /** 지금 보고 있는 질문 번호 (1부터) */
-    public int getCurrentQuestion() { return Math.min(answeredCount + 1, questionCount); }
+    public int getCurrentQuestion() {
+        return Math.min(answeredCount + 1, questionCount);
+    }
 
     List<MessageParam> apiMessages() { return apiMessages; }
     void addTurn(Speaker speaker, String text) { transcript.add(new Turn(speaker, text)); }
