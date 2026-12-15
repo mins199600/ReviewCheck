@@ -1,5 +1,6 @@
 package com.moredr.reviewcheck.github;
 
+import com.moredr.reviewcheck.github.RepoFilePicker.TreeEntry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -16,10 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,26 +34,6 @@ public class GithubRepoFetcher {
     private static final Pattern REPO_URL = Pattern.compile(
             "^(?:https?://)?(?:www\\.)?github\\.com/([\\w.-]+)/([\\w.-]+?)(?:\\.git)?(?:/tree/([^/?#]+))?(?:[/?#].*)?$");
 
-    private static final Set<String> SKIP_DIRS = Set.of(
-            "node_modules", "build", "dist", "target", "out", "bin", "obj", ".gradle", ".idea", ".vscode",
-            ".git", "vendor", "venv", ".venv", "__pycache__", ".next", "coverage", "gradle", ".mvn");
-
-    private static final Set<String> SKIP_FILES = Set.of(
-            "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "gradlew", "gradlew.bat", "mvnw", "mvnw.cmd",
-            "poetry.lock", "Cargo.lock", "go.sum", "composer.lock");
-
-    private static final Set<String> CODE_EXT = Set.of(
-            "java", "kt", "kts", "groovy", "scala", "py", "js", "jsx", "ts", "tsx", "vue", "svelte", "go", "rs",
-            "rb", "php", "cs", "c", "h", "cpp", "hpp", "swift", "dart", "sql", "html", "css", "scss",
-            "xml", "yml", "yaml", "properties", "json", "toml", "gradle", "md", "sh");
-
-    private static final Set<String> KEY_FILES = Set.of(
-            "build.gradle", "build.gradle.kts", "settings.gradle", "pom.xml", "package.json", "requirements.txt",
-            "pyproject.toml", "go.mod", "cargo.toml", "dockerfile", "docker-compose.yml", "docker-compose.yaml",
-            "application.properties", "application.yml", "application.yaml", "tsconfig.json", "vite.config.js",
-            "vite.config.ts", "next.config.js");
-
-    private static final long MAX_FILE_BYTES = 100_000;
     private static final int MAX_TREE_LINES = 400;
     /** 한 번에 동시에 받아올 파일 수 */
     private static final int FETCH_BATCH = 16;
@@ -110,10 +88,9 @@ public class GithubRepoFetcher {
             throw new RepoFetchException("레포에 파일이 없어요.");
         }
 
-        List<TreeEntry> candidates = blobs.stream()
-                .filter(this::isReadable)
-                .sorted(Comparator.comparingInt(this::priority).thenComparing(TreeEntry::path))
-                .toList();
+        // 읽을 파일을 고르고, 기능별로 골고루 + 핵심 파일 먼저 순서로 정렬 (RepoFilePicker 참고)
+        List<TreeEntry> candidates = RepoFilePicker.order(
+                blobs.stream().filter(RepoFilePicker::isReadable).toList());
 
         // 우선순위 순서는 지키면서, 파일 내용은 묶음 단위로 동시에 받아온다
         List<RepoFile> files = new ArrayList<>();
@@ -143,7 +120,7 @@ public class GithubRepoFetcher {
 
         String treeListing = blobs.stream()
                 .map(TreeEntry::path)
-                .filter(p -> Arrays.stream(p.split("/")).noneMatch(SKIP_DIRS::contains))
+                .filter(p -> Arrays.stream(p.split("/")).noneMatch(RepoFilePicker.SKIP_DIRS::contains))
                 .limit(MAX_TREE_LINES)
                 .collect(Collectors.joining("\n"));
 
@@ -160,50 +137,6 @@ public class GithubRepoFetcher {
             throw new RepoFetchException("https://github.com/아이디/레포이름 형식의 링크를 넣어 주세요.");
         }
         return new RepoRef(m.group(1), m.group(2), m.group(3));
-    }
-
-    private boolean isReadable(TreeEntry e) {
-        if (e.size() > MAX_FILE_BYTES) {
-            return false;
-        }
-        String[] parts = e.path().split("/");
-        for (int i = 0; i < parts.length - 1; i++) {
-            if (SKIP_DIRS.contains(parts[i])) {
-                return false;
-            }
-        }
-        String name = parts[parts.length - 1];
-        if (SKIP_FILES.contains(name) || name.endsWith(".min.js") || name.endsWith(".min.css")) {
-            return false;
-        }
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (KEY_FILES.contains(lower)) {
-            return true;
-        }
-        int dot = lower.lastIndexOf('.');
-        return dot > 0 && CODE_EXT.contains(lower.substring(dot + 1));
-    }
-
-    /** 낮을수록 먼저 읽는다: README → 빌드/설정 → 소스 → 테스트/기타 */
-    private int priority(TreeEntry e) {
-        String path = e.path();
-        String lower = path.toLowerCase(Locale.ROOT);
-        String name = lower.substring(lower.lastIndexOf('/') + 1);
-        if (name.startsWith("readme")) {
-            return path.contains("/") ? 1 : 0;
-        }
-        if (KEY_FILES.contains(name)) {
-            return 1;
-        }
-        if (lower.contains("/test/") || lower.contains("__tests__") || lower.startsWith("test")
-                || name.contains(".test.") || name.contains(".spec.")) {
-            return 4;
-        }
-        if (name.endsWith(".md") || name.endsWith(".json") || name.endsWith(".html")
-                || name.endsWith(".css") || name.endsWith(".scss")) {
-            return 3;
-        }
-        return 2;
     }
 
     private JsonNode getJson(URI uri) {
@@ -257,8 +190,5 @@ public class GithubRepoFetcher {
     }
 
     record RepoRef(String owner, String repo, String branch) {
-    }
-
-    private record TreeEntry(String path, long size) {
     }
 }
