@@ -339,7 +339,27 @@ IP와 이메일은 개인정보이므로 로그에서는 이메일을 가리고,
 - 같은 오류 코드라도 원인은 여러 가지일 수 있습니다. **값이 온전한지**(길이, 형태, 공백)부터 확인합니다.
 - 비밀 값은 디버깅할 때도 **전체를 출력하지 않습니다.**
 
-### 4.5 그 밖에
+### 4.5 로컬과 서버의 DB 설정 차이로 인한 연결 실패
+
+**배경:** 이메일별 면접 한도를 MariaDB `usage_log`로 계산하도록 바꾸면서, 면접을 시작할 때마다 DB를 조회하게 됐습니다. 그 전까지는 DB를 실제로 쓰는 코드가 없어서 설정 문제가 드러나지 않았습니다.
+
+**증상과 원인:** 로컬에서 면접을 시작하면 `Failed to obtain JDBC Connection`이 났습니다. 이 메시지는 겉모습일 뿐이고, 원인은 바로 위의 `ErrorPacket` 경고에 있었습니다. 같은 증상이 원인을 바꿔 가며 네 번 나왔습니다.
+
+| 단계 | 로그 | 원인 | 해결 |
+|---|---|---|---|
+| ① 로컬 | `Unable to connect to Redis` | WSL은 붙어 있는 창이 없으면 몇 초 뒤 스스로 종료되고, 그 안의 Redis도 함께 꺼짐 | Ubuntu 창을 열어 둔 채로 `redis-cli ping` → `PONG` 확인 |
+| ② 로컬 | `1044 Access denied ... to database 'review'` | 앱 계정(`reviewcheck`)에 로컬 `review` DB 권한이 없음 | root로 `GRANT ALL PRIVILEGES ON review.* TO 'reviewcheck'@'localhost'` |
+| ③ 로컬 | `1049 Unknown database 'reviewcheck'` | 서버 DB 이름(`reviewcheck`)을 로컬에도 지정함. 로컬 DB 이름은 `review` | 로컬 환경변수에서 DB 주소 설정을 제거 (기본값 `review` 사용) |
+| ④ 서버 | `1049 Unknown database 'review'` | 서버 DB 이름은 `reviewcheck`인데 앱은 기본값 `review`로 접속하게 되어 있었음. 기존 `usage_log`에는 `action` 컬럼도 없었음 | 서버 환경변수 파일에 `SPRING_DATASOURCE_URL=.../reviewcheck` 추가, `ALTER TABLE`로 `action` 컬럼과 인덱스 추가 |
+
+**로컬 전용 설정 분리:** 로컬에서 테스트할 때마다 하루 한도에 걸리지 않도록 `application-local.properties`를 만들었습니다. `SPRING_PROFILES_ACTIVE=local`일 때만 면접 한도 검사와 인증 메일 한도를 끄고, 서버에서는 원래 한도를 그대로 씁니다(IP 3회, 전역 20회, 이메일 5회, 메일 IP당 5회).
+
+**배운 점**
+- `Failed to obtain JDBC Connection`처럼 감싸진 예외는 **가장 안쪽 원인**(`ErrorPacket`, 마지막 `Caused by`)부터 확인합니다. 에러 번호로 원인을 가릅니다. 1044는 권한, 1045는 비밀번호, 1049는 DB 없음입니다.
+- 로컬과 서버는 설정을 읽는 곳이 다릅니다. 로컬은 IntelliJ 환경변수를, 서버는 `/etc/reviewcheck.env`를 읽습니다. 그래서 **차이를 코드가 아니라 환경변수와 프로필로** 흡수합니다.
+- `CREATE TABLE IF NOT EXISTS`는 이미 있는 테이블의 **컬럼을 맞춰 주지 않습니다.** 배포 전에 `DESC`로 실제 컬럼을 확인합니다.
+
+### 4.6 그 밖에
 
 | 증상 | 원인 | 해결 |
 |---|---|---|
@@ -405,7 +425,10 @@ MAIL_USERNAME=...        # Gmail 주소
 MAIL_PASSWORD=...        # Gmail 앱 비밀번호 (16자리)
 DB_USERNAME=...
 DB_PASSWORD=...
+SPRING_PROFILES_ACTIVE=local   # 로컬에서는 면접·인증 메일 한도를 끔 (application-local.properties)
 ```
+
+DB 테이블은 `src/main/resources/sql/usage_log.sql`로 만듭니다.
 
 ```bash
 ./gradlew bootRun
