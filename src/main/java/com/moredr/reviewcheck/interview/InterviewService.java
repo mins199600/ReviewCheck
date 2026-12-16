@@ -80,6 +80,8 @@ public class InterviewService {
     private final LlmCallLimiter llmCallLimiter;
     private final int maxAnswerChars;
     private final int maxActiveSessions;
+    /** false 면 IP·전역·이메일 면접 한도를 검사하지 않는다 (로컬 개발용, application-local.properties) */
+    private final boolean limitsEnabled;
 
     public InterviewService(GithubRepoFetcher fetcher,
                             InterviewSessionStore sessions,
@@ -90,7 +92,8 @@ public class InterviewService {
                             @Value("${interview.model:claude-opus-5-5}") String model,
                             @Value("${interview.question-count:5}") int questionCount,
                             @Value("${interview.max-answer-chars:3000}") int maxAnswerChars,
-                            @Value("${interview.max-active-sessions:50}") int maxActiveSessions) {
+                            @Value("${interview.max-active-sessions:50}") int maxActiveSessions,
+                            @Value("${interview.limits-enabled:true}") boolean limitsEnabled) {
         this.fetcher = fetcher;
         this.sessions = sessions;
         this.usageGuard = usageGuard;
@@ -101,6 +104,10 @@ public class InterviewService {
         this.questionCount = questionCount;
         this.maxAnswerChars = maxAnswerChars;
         this.maxActiveSessions = maxActiveSessions;
+        this.limitsEnabled = limitsEnabled;
+        if (!limitsEnabled) {
+            log.warn("면접 시작 한도 검사가 꺼져 있습니다 (interview.limits-enabled=false). 운영 서버에서는 켜 두세요.");
+        }
         AnthropicClient created = null;
         String error = null;
         try {
@@ -126,13 +133,17 @@ public class InterviewService {
         // → 4) 코드 사용 처리(삭제) → 5) 사용 기록 저장 순서라서,
         //    코드가 틀리면 한도가 줄지 않고, 한도에 걸리면 코드가 사라지지 않는다.
         inviteCodeService.verify(email, code);
-        usageLogService.checkEmailLimit(email);
-        usageGuard.checkAndCountStart(clientIp);
+        if (limitsEnabled) {
+            usageLogService.checkEmailLimit(email);
+            usageGuard.checkAndCountStart(clientIp);
+        }
         try {
             inviteCodeService.consume(email);
         } catch (RuntimeException e) {
             // 같은 코드로 동시에 들어온 다른 요청이 먼저 썼다면, 이 요청이 올린 횟수는 되돌린다
-            usageGuard.refund(clientIp);
+            if (limitsEnabled) {
+                usageGuard.refund(clientIp);
+            }
             throw e;
         }
         usageLogService.recordInterviewStart(email, clientIp, repoUrl);
