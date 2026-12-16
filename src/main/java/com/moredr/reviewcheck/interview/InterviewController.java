@@ -69,7 +69,7 @@ public class InterviewController {
                     return "interview";
                 })
                 .orElseGet(() -> {
-                    redirect.addFlashAttribute("error", "면접을 찾을 수 없어요. 서버를 다시 켜면 기록이 사라져요.");
+                    redirect.addFlashAttribute("error", "면접을 찾을 수 없어요. 시간이 지나 만료됐을 수 있어요.");
                     return "redirect:/";
                 });
     }

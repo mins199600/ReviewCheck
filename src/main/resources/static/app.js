@@ -1,10 +1,10 @@
 // 면접관 답변(마크다운)을 HTML로 바꿔서 보여준다. 라이브러리를 못 불러오면 글자 그대로 둔다.
 if (window.marked && window.DOMPurify) {
-  document.querySelectorAll('.bubble.md').forEach(el => {
+  document.querySelectorAll('.bubble.md, .bubble .md').forEach(el => {
     el.innerHTML = DOMPurify.sanitize(marked.parse(el.textContent));
   });
 } else {
-  document.querySelectorAll('.bubble.md').forEach(el => { el.style.whiteSpace = 'pre-wrap'; });
+  document.querySelectorAll('.bubble.md, .bubble .md').forEach(el => { el.style.whiteSpace = 'pre-wrap'; });
 }
 
 // AI 응답을 기다리는 동안 버튼을 막고 안내 문구를 보여준다.

@@ -21,7 +21,25 @@
        th:class="${turn.speaker.name() == 'CANDIDATE'} ? 'turn me' : 'turn'">
     <div class="who" th:text="${turn.speaker.name() == 'CANDIDATE'} ? '나' : '면접관'"></div>
     <div class="bubble" th:if="${turn.speaker.name() == 'CANDIDATE'}" th:text="${turn.text}"></div>
-    <div class="bubble md" th:unless="${turn.speaker.name() == 'CANDIDATE'}" th:text="${turn.text}"></div>
+    <th:block th:unless="${turn.speaker.name() == 'CANDIDATE'}" th:with="reply=${turn.reply()}">
+      <!-- 태그 형식을 지키지 않은 응답은 예전처럼 한 덩어리로 보여 준다 -->
+      <div class="bubble md" th:unless="${reply.structured()}" th:text="${turn.text}"></div>
+      <div class="bubble sections" th:if="${reply.structured()}">
+        <div class="md" th:if="${reply.hasIntro()}" th:text="${reply.intro()}"></div>
+        <section class="section feedback" th:if="${reply.hasFeedback()}">
+          <div class="section-label">피드백</div>
+          <div class="md" th:text="${reply.feedback()}"></div>
+        </section>
+        <section class="section question" th:if="${reply.hasQuestion()}">
+          <div class="section-label">다음 질문</div>
+          <div class="md" th:text="${reply.question()}"></div>
+        </section>
+        <section class="section summary" th:if="${reply.hasSummary()}">
+          <div class="section-label">총평</div>
+          <div class="md" th:text="${reply.summary()}"></div>
+        </section>
+      </div>
+    </th:block>
   </div>
 
   <div class="error" th:if="${error}" th:text="${error}"></div>

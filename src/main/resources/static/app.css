@@ -121,3 +121,11 @@ button:disabled { opacity: .6; cursor: wait; }
 .toggle-code .eye-off { display: none; }
 .toggle-code.showing .eye-open { display: none; }
 .toggle-code.showing .eye-off { display: block; }
+
+/* 면접관 응답 구역 (피드백 / 다음 질문 / 총평) */
+.bubble.sections { display: flex; flex-direction: column; gap: 12px; }
+.section { border-left: 3px solid #c9d3e0; padding-left: 10px; }
+.section.feedback { border-color: #e0a458; }
+.section.question { border-color: #4a7bd0; }
+.section.summary { border-color: #3c9a6a; }
+.section-label { font-size: 12px; font-weight: 700; color: #555; margin-bottom: 4px; }
