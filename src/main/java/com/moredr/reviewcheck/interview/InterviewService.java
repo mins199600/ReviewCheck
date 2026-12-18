@@ -22,6 +22,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -31,7 +32,8 @@ public class InterviewService {
 
     private static final Logger log = LoggerFactory.getLogger(InterviewService.class);
 
-    private static final String SYSTEM_PROMPT =
+    /** 평가 실행기(테스트)가 서비스와 똑같은 프롬프트로 시험하도록 패키지 안에서 공개한다 */
+    static final String SYSTEM_PROMPT =
             """
             당신은 IT 회사의 시니어 개발자 면접관입니다. 지원자가 자신의 GitHub 레포를 제출했고,
             당신은 제공된 코드/파일 내용만을 근거로 기술 면접을 진행합니다.
@@ -82,6 +84,9 @@ public class InterviewService {
     private final int maxActiveSessions;
     /** false 면 IP·전역·이메일 면접 한도를 검사하지 않는다 (로컬 개발용, application-local.properties) */
     private final boolean limitsEnabled;
+    /** 하네스: AI 응답을 서버가 검증하고 문제가 있으면 다시 쓰게 한다 */
+    private final boolean harnessEnabled;
+    private final int harnessMaxRetries;
 
     public InterviewService(GithubRepoFetcher fetcher,
                             InterviewSessionStore sessions,
@@ -93,7 +98,9 @@ public class InterviewService {
                             @Value("${interview.question-count:5}") int questionCount,
                             @Value("${interview.max-answer-chars:3000}") int maxAnswerChars,
                             @Value("${interview.max-active-sessions:50}") int maxActiveSessions,
-                            @Value("${interview.limits-enabled:true}") boolean limitsEnabled) {
+                            @Value("${interview.limits-enabled:true}") boolean limitsEnabled,
+                            @Value("${interview.harness.enabled:true}") boolean harnessEnabled,
+                            @Value("${interview.harness.max-retries:1}") int harnessMaxRetries) {
         this.fetcher = fetcher;
         this.sessions = sessions;
         this.usageGuard = usageGuard;
@@ -105,6 +112,8 @@ public class InterviewService {
         this.maxAnswerChars = maxAnswerChars;
         this.maxActiveSessions = maxActiveSessions;
         this.limitsEnabled = limitsEnabled;
+        this.harnessEnabled = harnessEnabled;
+        this.harnessMaxRetries = harnessMaxRetries;
         if (!limitsEnabled) {
             log.warn("면접 시작 한도 검사가 꺼져 있습니다 (interview.limits-enabled=false). 운영 서버에서는 켜 두세요.");
         }
@@ -155,13 +164,8 @@ public class InterviewService {
         InterviewSession session = new InterviewSession(UUID.randomUUID().toString(), repo.fullName(),
                 "https://github.com/" + repo.fullName(), repo.files().size(), repo.readableFiles(), questionCount);
 
-        String opening = repo.toPromptText() + "\n\n"
-                + "위가 지원자의 레포입니다. 총 " + questionCount + "개의 메인 질문으로 면접을 진행합니다.\n"
-                + "먼저 태그 없이 한두 문장으로 레포를 어떻게 이해했는지 말하고(어떤 프로젝트이고 어떤 기술을 썼는지), "
-                + "### [QUESTION] 구역에 **질문 1** 을 해 주세요. 아직 지원자가 답하지 않았으므로 ### [ANSWER_FEEDBACK] 은 쓰지 않습니다.";
-
-        session.apiMessages().add(userMessage(opening));
-        String reply = ask(session);
+        session.apiMessages().add(userMessage(openingPrompt(repo, questionCount)));
+        String reply = askVerified(session, "", false);
         session.addTurn(InterviewSession.Speaker.INTERVIEWER, reply);
         sessions.save(session);
         return session;
@@ -184,23 +188,10 @@ public class InterviewService {
                 throw new InterviewException("이미 끝난 면접이에요.");
             }
             boolean last = session.getAnsweredCount() + 1 >= session.getQuestionCount();
-            String feedbackRule = "제공된 실제 코드와 기술적 사실에 근거해 지원자의 답변이 정확한지 엄격히 검증하고 ### [ANSWER_FEEDBACK] 구역에 피드백을 작성해 주세요. "
-                    + "코드와 다르거나 틀린 부분은 맞장구치지 말고 정확히 지적하며, 코드에 없는 내용은 지어내지 마세요. ";
-
-            String guide = last
-                    ? feedbackRule + "이것이 마지막 질문에 대한 답변입니다. 피드백을 쓴 뒤, 새 질문 대신 ### [SUMMARY] 구역에 시니어 면접관 관점의 총평을 작성해 주세요.\n"
-                    + "총평에는 반드시 아래 5가지 항목을 근거와 함께 냉정하고 객관적으로 포함해 주세요:\n"
-                    + "1. **전체 점수 (100점 만점)**: 답변의 정확성, 핵심 동작 원리 이해도, 예외·보안 인식을 기준으로 채점한 점수와 감점 사유\n"
-                    + "2. **코드 이해도 및 실무 리뷰 가능 판정**: 시니어 개발자 입장에서 이 지원자가 본인 코드를 스스로 설명·리뷰하며 협업할 수 있는 수준인지에 대한 냉정한 판정\n"
-                    + "3. **강점**: 실제 코드와 답변에서 확인된 구체적인 강점 (근거 없는 칭찬 금지)\n"
-                    + "4. **보완할 점 및 필수 공부 주제 3가지**: 시니어 기준에서 신입 개발자가 반드시 알아야 하지만 이번 면접에서 부족함이 드러난 핵심 지식과, 이력서·포트폴리오에서 보완해야 할 부분(구체적인 학습 주제 3가지 포함)\n"
-                    + "5. **현재 수준 기준 취업 가능성 (%)**: 백엔드/소프트웨어 신입 개발자 채용 기준에서 서류·기술 면접 통과 가능성 예측치(%)와 그 현실적인 이유"
-                    : feedbackRule + "피드백을 쓴 뒤, 답변의 부족한 점이나 실제 코드의 다른 핵심 로직을 파고드는 질문을 ### [QUESTION] 구역에 **질문 " + (session.getAnsweredCount() + 2) + "** 으로 해 주세요.";
-
-            String content = "<answer>\n" + answerText.strip() + "\n</answer>\n\n" + guide;
+            String content = answerPrompt(answerText, session.getAnsweredCount(), session.getQuestionCount());
             session.apiMessages().add(userMessage(content));
             try {
-                String reply = ask(session);
+                String reply = askVerified(session, answerText, true);
                 session.addTurn(InterviewSession.Speaker.CANDIDATE, answerText.strip());
                 session.addTurn(InterviewSession.Speaker.INTERVIEWER, reply);
                 session.markAnswered();
@@ -218,13 +209,38 @@ public class InterviewService {
         });
     }
 
-    private String ask(InterviewSession session) {
+    /**
+     * AI에게 묻고, 하네스가 켜져 있으면 응답을 서버에서 검증한다.
+     * 검증 결과(지어낸 이름, 판정 누락, 근거 인용 누락)는 로그로 남겨 운영 중에도 품질을 추적한다.
+     */
+    private String askVerified(InterviewSession session, String candidateAnswer, boolean expectFeedback) {
+        if (!harnessEnabled) {
+            AiReply plain = ask(session.apiMessages());
+            session.apiMessages().add(plain.param());
+            return plain.text();
+        }
+        String corpus = session.apiMessages().get(0).content().string().orElse("");
+        HarnessLoop.Result r = HarnessLoop.run(this::ask, List.copyOf(session.apiMessages()), corpus,
+                candidateAnswer, expectFeedback, harnessMaxRetries);
+        // 재작성 요청은 기록에 남기지 않고, 최종 응답만 대화 기록에 넣는다 (thinking 블록 포함)
+        session.apiMessages().add(r.reply().param());
+        if (r.retries() > 0 || !r.last().ok()) {
+            log.warn("하네스 검증: session={} 처음 문제={} 재작성={}회 최종 문제={}", session.getId(),
+                    r.first().problems(), r.retries(), r.last().problems());
+        } else {
+            log.info("하네스 검증 통과: session={} 판정={} 언급 이름={}개", session.getId(), r.last().verdict(),
+                    r.last().grounding().claims().size());
+        }
+        return r.reply().text();
+    }
+
+    private AiReply ask(List<MessageParam> messages) {
         MessageCreateParams params = MessageCreateParams.builder()
                 .model(model)
                 // 응답 길이 상한: 한 번의 호출에서 쓸 수 있는 출력 비용의 최대치를 정한다
                 .maxTokens(6000L)
                 .system(SYSTEM_PROMPT)
-                .messages(session.apiMessages())
+                .messages(messages)
                 // 생각 깊이를 낮춰 응답 속도를 높인다 (면접 질문/피드백은 low로도 충분)
                 .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
                 // 레포 내용이 매 요청 앞부분에 반복되므로 캐시해서 비용과 시간을 줄인다
@@ -265,9 +281,37 @@ public class InterviewService {
             throw new InterviewException("AI 응답이 비어 있어요. 다시 시도해 주세요.");
         }
 
-        // thinking 블록까지 포함해 응답을 그대로 대화 기록에 넣는다
-        session.apiMessages().add(response.toParam());
-        return text;
+        // thinking 블록까지 포함한 응답을 함께 돌려준다. 대화 기록에 넣는 것은 호출한 쪽(askVerified)이 한다
+        return new AiReply(text, response.toParam());
+    }
+
+    /** 답변 요청 문장. 평가 실행기도 같은 문장을 쓰도록 패키지 안에서 공개한다 */
+    static String answerPrompt(String answerText, int answeredCount, int questionCount) {
+        boolean last = answeredCount + 1 >= questionCount;
+        String feedbackRule = "제공된 실제 코드와 기술적 사실에 근거해 지원자의 답변이 정확한지 엄격히 검증하고 ### [ANSWER_FEEDBACK] 구역에 피드백을 작성해 주세요. "
+                + "코드와 다르거나 틀린 부분은 맞장구치지 말고 정확히 지적하며, 코드에 없는 내용은 지어내지 마세요. "
+                + "피드백 첫 줄에는 아래 기준으로 '판정: 정확', '판정: 부분 정확', '판정: 오답' 중 하나를 씁니다. "
+                + "(정확 = 답변이 코드와 모두 일치 / 부분 정확 = 핵심은 맞지만 숫자·조건·순서·동작 중 하나라도 코드와 다름 / 오답 = 핵심 동작이 코드와 다름) "
+                + "판정의 근거가 된 실제 코드를 `클래스.메서드`나 `설정 키`처럼 백틱으로 하나 이상 인용하고, 제공된 레포에 실제로 있는 이름만 인용합니다. ";
+
+        String guide = last
+                ? feedbackRule + "이것이 마지막 질문에 대한 답변입니다. 피드백을 쓴 뒤, 새 질문 대신 ### [SUMMARY] 구역에 시니어 면접관 관점의 총평을 작성해 주세요.\n"
+                + "총평에는 반드시 아래 5가지 항목을 근거와 함께 냉정하고 객관적으로 포함해 주세요:\n"
+                + "1. **전체 점수 (100점 만점)**: 답변의 정확성, 핵심 동작 원리 이해도, 예외·보안 인식을 기준으로 채점한 점수와 감점 사유\n"
+                + "2. **코드 이해도 및 실무 리뷰 가능 판정**: 시니어 개발자 입장에서 이 지원자가 본인 코드를 스스로 설명·리뷰하며 협업할 수 있는 수준인지에 대한 냉정한 판정\n"
+                + "3. **강점**: 실제 코드와 답변에서 확인된 구체적인 강점 (근거 없는 칭찬 금지)\n"
+                + "4. **보완할 점 및 필수 공부 주제 3가지**: 시니어 기준에서 신입 개발자가 반드시 알아야 하지만 이번 면접에서 부족함이 드러난 핵심 지식과, 이력서·포트폴리오에서 보완해야 할 부분(구체적인 학습 주제 3가지 포함)\n"
+                + "5. **현재 수준 기준 취업 가능성 (%)**: 백엔드/소프트웨어 신입 개발자 채용 기준에서 서류·기술 면접 통과 가능성 예측치(%)와 그 현실적인 이유"
+                : feedbackRule + "피드백을 쓴 뒤, 답변의 부족한 점이나 실제 코드의 다른 핵심 로직을 파고드는 질문을 ### [QUESTION] 구역에 **질문 " + (answeredCount + 2) + "** 으로 해 주세요.";
+        return "<answer>\n" + answerText.strip() + "\n</answer>\n\n" + guide;
+    }
+
+    /** 첫 요청 문장. 평가 실행기도 같은 문장을 쓰도록 패키지 안에서 공개한다 */
+    static String openingPrompt(RepoSnapshot repo, int questionCount) {
+        return repo.toPromptText() + "\n\n"
+                + "위가 지원자의 레포입니다. 총 " + questionCount + "개의 메인 질문으로 면접을 진행합니다.\n"
+                + "먼저 태그 없이 한두 문장으로 레포를 어떻게 이해했는지 말하고(어떤 프로젝트이고 어떤 기술을 썼는지), "
+                + "### [QUESTION] 구역에 **질문 1** 을 해 주세요. 아직 지원자가 답하지 않았으므로 ### [ANSWER_FEEDBACK] 은 쓰지 않습니다.";
     }
 
     private static MessageParam userMessage(String text) {
